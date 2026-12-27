@@ -53,22 +53,37 @@ release. [VM deployment guide](deploy/README.md)
 
 ## Start your app
 
-- Enable Secret Manager and grant `roles/secretmanager.secretAccessor` on each required secret. [Access control](https://cloud.google.com/secret-manager/docs/access-control)
-- Use Application Default Credentials (ADC). On Compute Engine, use an attached service account with the `cloud-platform` scope. For an approved JSON key, pass its path with `--service-account-file` and restrict file access. [ADC](https://cloud.google.com/docs/authentication/application-default-credentials)
+- Enable Secret Manager and grant the service account `roles/secretmanager.secretAccessor` on each required secret. [Access control](https://cloud.google.com/secret-manager/docs/access-control)
+- On Compute Engine, use an attached service account with the `cloud-platform` scope for Application Default Credentials (ADC). [ADC](https://cloud.google.com/docs/authentication/application-default-credentials)
 - Give the VM access to `secretmanager.googleapis.com` and the endpoints used by its credentials. Set `HTTPS_PROXY` where required and use `NO_PROXY` for direct routes such as the metadata server.
 
-Save the references in `secrets.yaml`.
+Save this as `/etc/orders/secrets.yaml`. Each key under `secrets` is an
+environment variable the app reads. Each value is a Secret Manager version
+reference. Store the secret values in Secret Manager.
 
 ```yaml
+timeout: 45s # optional
 secrets:
   DB_PASSWORD: projects/my-project/secrets/db-password/versions/7
+  API_TOKEN: projects/my-project/secrets/api-token/versions/3
 ```
+
+Run this command on a VM with ADC.
 
 ```sh
-secret-loader --config secrets.yaml -- /opt/orders/server
+secret-loader --config /etc/orders/secrets.yaml -- /opt/orders/server
 ```
 
-- The app must already read the mapped environment variables.
+If you use a service account JSON key, store it in a restricted file on the
+VM and pass its path.
+
+```sh
+secret-loader \
+  --config /etc/orders/secrets.yaml \
+  --service-account-file /run/credentials/orders.service/gcp-key.json \
+  -- /opt/orders/server
+```
+
 - Use `--secret NAME=REFERENCE` for a command-line mapping. The default loading timeout is 30 seconds.
 - Pin secret versions and restart the app to pick up changes. Failed reads stop startup.
 - The app and its child processes can read the injected values. Keep them out of logs. [Design and rotation](DESIGN.md) · [systemd example](deploy/README.md#start-with-systemd)
