@@ -7,8 +7,6 @@ credentials through environment variables. Change the service's start command.
 Keep secret values in Google Cloud Secret Manager and fetch them on each start.
 Deployment configuration maps environment names to Secret Manager versions.
 VMs without a managed identity can also specify a service account key path.
-Both launchers expose the same start command. The Go build uses gRPC and the
-Rust build uses the REST API over HTTP/1.1.
 
 This satisfies the requirement to keep secret values out of deployed dotenv
 files and source control. It assumes policy permits secrets in process memory
@@ -23,6 +21,19 @@ The launcher accepts wider exposure to preserve compatibility with existing
 applications. Shell scripts that export secrets also introduce quoting, tracing
 and newline handling risks. A service that writes an environment file would
 leave another copy to protect and clean up.
+
+## Implementations
+
+| Launcher | Source | Secret Manager transport | Minimum build toolchain |
+| --- | --- | --- | --- |
+| Go | `go/` | gRPC over TLS | Go 1.27.5 |
+| Rust | `rust/` | REST over HTTPS with HTTP/1.1 support | Rust 1.93 |
+
+Use the Rust launcher on VM network paths that require HTTP/1.1. Both
+implementations use the same flags, YAML schema, and installation command.
+Use Go-style durations such as `45s` or `1m30s` in shared configurations.
+Each release contains both builds for Linux x86-64 and ARM64 and one checksum
+manifest. [Release filenames and installation](README.md#install)
 
 ## Startup contract
 
@@ -39,21 +50,24 @@ leave another copy to protect and clean up.
    executable using the original PATH before contacting Google. Use absolute
    executable paths in production. The command, mappings and inherited
    environment are trusted deployment inputs.
-3. Create one Google Secret Manager client with the explicit service
-   account file or Application Default Credentials (ADC) as described below.
+3. Create a Google Secret Manager client for the selected transport with
+   the explicit service account key file or Application Default Credentials
+   (ADC).
    Call `AccessSecretVersion` sequentially for each distinct
    reference. Reuse its value within this start, including for `latest`. Use
-   one shared timeout context (30 seconds by default) for client creation
-   and reads, including client retries. Sequential reads
-   keep startup request rates low. Size the timeout for the number of secrets.
+   one shared timeout (30 seconds by default) for client creation and reads,
+   including client retries. Go enforces the deadline with a context. Rust
+   uses Tokio and shuts down its runtime without waiting on background resolver
+   work. Sequential reads keep startup request rates low. Size the timeout
+   for the number of secrets.
 4. Require a nonempty payload with a matching CRC32C checksum. Preserve all
    bytes including whitespace and trailing newlines. Reject NUL bytes, which
    Unix cannot represent in the environment. Replace any inherited values for
-   mapped names in a new environment slice. Leave unrelated entries alone.
-5. Release the client and replace the launcher with the app using `execve`.
-   The app takes over the same PID, working directory and standard streams. The supervisor
-   sends signals directly to it and sees its exit status. No shell interprets
-   the values and no parent shell environment is modified.
+   mapped names in the app's environment. Leave unrelated entries alone.
+5. Replace the launcher using Go's `syscall.Exec` or Rust's `CommandExt::exec`.
+   The app takes over the same PID, working directory and standard streams.
+   The supervisor sends signals directly to it and sees its exit status.
+   No shell interprets the values and no parent shell environment is modified.
 
 Any failed read, invalid payload or expired context prevents startup, even if a
 value already exists in the environment. There is no persistent cache or

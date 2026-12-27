@@ -88,24 +88,30 @@ flow.
 
 ## Build from source
 
-Use Go 1.27.5 or newer. For a Linux x86-64 VM, run the following from the
-repository root. Use `GOARCH=arm64` for ARM64.
+### Go launcher
+
+Use Go 1.27.5 or newer and run from the repository root. Set `arch=arm64`
+to build for ARM64.
 
 ```sh
+arch=amd64
 go -C go test ./...
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C go build -trimpath -o ../bin/secret-loader-linux-amd64 .
+CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go -C go build -trimpath -o "../bin/secret-loader-linux-$arch" .
 ```
 
-Build and test the Rust REST variant for the build machine's Linux
-architecture with Docker.
+### Rust launcher
+
+The Rust REST launcher requires Rust 1.93 or newer. The Docker build runs
+the tests and exports a static binary for the selected Linux architecture.
+Set `arch=arm64` to build for ARM64.
 
 ```sh
-docker build --output type=local,dest=rust/dist ./rust
+arch=amd64
+docker build --platform "linux/$arch" --output type=local,dest=rust/dist ./rust
 ```
 
-The resulting static binary is `rust/dist/secret-loader-rest`. For local
-Rust development use Rust 1.93 or newer and run
-`cargo test --manifest-path rust/Cargo.toml --locked`.
+The Docker build writes `rust/dist/secret-loader-rest`. To run the Rust tests
+locally, use `cargo test --manifest-path rust/Cargo.toml --locked`.
 
 ## Publish a release
 
@@ -251,5 +257,6 @@ CI checks pull requests and pushes to `main` using the Go version declared in
 `go/go.mod`. Use golangci-lint v2.14.0 with the repository configuration, which
 enables revive and gosec alongside the standard linters.
 
-Tests use synthetic values and local services. The Rust wire test checks
-that the launcher calls Secret Manager over HTTP/1.1.
+Go tests exercise secret loading against an in-memory gRPC service. Rust tests
+cover YAML, timeout handling, and an HTTP/1.1 REST request to a local server.
+Both suites use synthetic data and run without Google Cloud credentials.
