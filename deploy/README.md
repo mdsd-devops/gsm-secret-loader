@@ -55,6 +55,31 @@ verifies the copy and runs `--help` before activating it. Identical releases
 can be installed repeatedly. For rollback, point `current` to a previously
 verified release and restart the application through its supervisor.
 
+## Start with systemd
+
+Copy the app's original command and arguments after `--` in a service
+drop-in. For a VM using a Google service account JSON key, provision an
+encrypted credential named `gcp-key.json`. systemd exposes its decrypted
+file in the unit's credentials directory (`%d`).
+
+```ini
+[Service]
+LoadCredentialEncrypted=gcp-key.json:/etc/credstore.encrypted/gcp-key.json
+ExecStart=
+ExecStart=/usr/local/bin/secret-loader \
+    --service-account-file %d/gcp-key.json \
+    --config /etc/orders/secrets.yaml \
+    -- /opt/orders/server --port 8080
+Restart=on-failure
+RestartSec=15s
+LimitCORE=0
+```
+
+- If you used the Ansible installer, point `ExecStart` at `/opt/secret-loader/current/secret-loader` or your custom install path.
+- For ADC, omit `LoadCredentialEncrypted=` and `--service-account-file`.
+- Keep the YAML root-owned and readable by the service user, for example mode `0640` with the service group.
+- Remove old secret-bearing `Environment=` and `EnvironmentFile=` settings and deployed dotenv files. Reload systemd, restart the service, and check readiness.
+
 ## Rehearse on a Linux controller
 
 Install the same Ansible dependencies and run from the secret-loader source checkout.

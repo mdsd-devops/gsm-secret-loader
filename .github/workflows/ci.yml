@@ -52,3 +52,23 @@ jobs:
       - name: Lint GitHub Actions workflows
         working-directory: .
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml examples/*.yml
+
+  download:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: download-action
+          persist-credentials: false
+      - uses: ./download-action
+        id: loader
+        with:
+          version: v0.1.1
+      - name: Verify the action outputs from a later step
+        env:
+          BINARY: ${{ steps.loader.outputs.path }}
+          SHA256: ${{ steps.loader.outputs.sha256 }}
+        run: |
+          printf '%s  %s\n' "$SHA256" "$BINARY" | sha256sum --check --strict
+          "$BINARY" --help
