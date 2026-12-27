@@ -16,6 +16,7 @@ already expects. The launcher replaces itself with the application, so the
 supervisor tracks the same PID and receives the application's exit status.
 
 Both implementations accept the same YAML file for secret references.
+In a shared file, use Go-style durations such as `45s` or `1m30s`.
 
 ```yaml
 # /etc/orders/secrets.yaml

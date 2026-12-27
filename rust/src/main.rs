@@ -55,10 +55,8 @@ fn run_with_timeout<T>(
             .await
             .map_err(|_| "secret loading timed out")?
     });
-    if result.is_err() {
-        // A timed out DNS lookup may still be blocking on the resolver.
-        runtime.shutdown_background();
-    }
+    // Exec or exit follows. A blocking resolver task must not delay either.
+    runtime.shutdown_background();
     result
 }
 
@@ -104,26 +102,35 @@ mod tests {
     use std::sync::mpsc;
 
     #[test]
-    fn returns_timeout_while_a_blocking_task_is_still_running() {
-        let (unblock, blocked) = mpsc::channel();
-        let (report, result) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            let error = run_with_timeout(Duration::from_millis(20), async {
-                let (start, started) = mpsc::sync_channel(0);
-                let task = tokio::task::spawn_blocking(move || {
-                    start.send(()).unwrap();
-                    let _ = blocked.recv();
+    fn returns_while_a_blocking_task_is_still_running() {
+        for load_succeeded in [true, false] {
+            let (unblock, blocked) = mpsc::channel();
+            let (report, result) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let outcome = run_with_timeout(Duration::from_millis(20), async {
+                    let (start, started) = mpsc::sync_channel(0);
+                    let task = tokio::task::spawn_blocking(move || {
+                        start.send(()).unwrap();
+                        let _ = blocked.recv();
+                    });
+                    started.recv_timeout(Duration::from_secs(2)).unwrap();
+                    if load_succeeded {
+                        return Ok(());
+                    }
+                    task.await.map_err(|error| error.to_string())
                 });
-                started.recv_timeout(Duration::from_secs(2)).unwrap();
-                task.await.map_err(|error| error.to_string())
-            })
-            .unwrap_err();
-            report.send(error).unwrap();
-        });
+                report.send(outcome).unwrap();
+            });
 
-        let error = result.recv_timeout(Duration::from_secs(5));
-        let _ = unblock.send(());
-        worker.join().unwrap();
-        assert_eq!(error.unwrap(), "secret loading timed out");
+            let outcome = result.recv_timeout(Duration::from_secs(5));
+            let _ = unblock.send(());
+            worker.join().unwrap();
+            let expected = if load_succeeded {
+                Ok(())
+            } else {
+                Err("secret loading timed out".to_owned())
+            };
+            assert_eq!(outcome.unwrap(), expected);
+        }
     }
 }

@@ -32,6 +32,9 @@ fn read_config(reader: impl Read) -> Result<FileConfig, String> {
         return Err("config file is larger than 1 MiB".into());
     }
     let text = decode_config(&data)?;
+    if text.contains('\0') {
+        return Err("config file contains a NUL byte".into());
+    }
     parse(text.trim_start_matches('\u{feff}'))
 }
 
@@ -240,6 +243,21 @@ mod tests {
             read_config(too_large).err().unwrap(),
             "config file is larger than 1 MiB"
         );
+    }
+
+    #[test]
+    fn rejects_nul_in_either_encoding_before_parsing() {
+        let yaml = "secrets: {A: projects/p/secrets/a/versions/1}\n\0---\nsecrets: {}\n";
+        let utf16: Vec<_> = [0xff, 0xfe]
+            .into_iter()
+            .chain(yaml.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        for bytes in [yaml.as_bytes(), utf16.as_slice()] {
+            assert_eq!(
+                read_config(bytes).err().unwrap(),
+                "config file contains a NUL byte"
+            );
+        }
     }
 
     #[test]
