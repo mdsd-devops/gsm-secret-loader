@@ -1,0 +1,20 @@
+[package]
+name = "secret-loader-rest"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+
+[dependencies]
+crc32c = "0.6"
+google-cloud-auth = { version = "1.20", default-features = false }
+# This generated client uses REST. The wire-level test verifies HTTP/1.1.
+google-cloud-secretmanager-v1 = "2.1"
+humantime = "2.4"
+rustix = { version = "1", features = ["fs"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "time", "net"] }
+yaml-rust2 = "0.13"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util"] }

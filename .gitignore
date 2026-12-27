@@ -1,0 +1,6 @@
+/secret-loader
+/bin/
+.env
+.env.*
+gcp-key.json
+service-account*.json

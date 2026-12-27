@@ -1,0 +1,100 @@
+---
+- name: Install the launcher without starting the application
+  hosts: all
+  gather_facts: false
+  become: false
+  vars:
+    install_root: /opt/secret-loader
+    binary: "{{ playbook_dir }}/../bin/secret-loader"
+    target_arch: amd64
+    linux_architectures:
+      amd64: x86_64
+      arm64: aarch64
+    release: "{{ install_root }}/releases/{{ source.stat.checksum }}"
+  tasks:
+    - name: Check installation options
+      ansible.builtin.assert:
+        that:
+          - install_root.startswith('/')
+          - install_root != '/'
+          - target_arch in linux_architectures
+
+    - name: Inspect the CI binary
+      ansible.builtin.stat:
+        path: "{{ binary }}"
+        checksum_algorithm: sha256
+      delegate_to: localhost
+      register: source
+
+    - name: Check the target platform
+      ansible.builtin.command: uname -sm
+      check_mode: false
+      changed_when: false
+      register: platform
+
+    - name: Inspect the installation directory
+      ansible.builtin.stat:
+        path: "{{ install_root }}"
+        follow: true
+      register: destination
+
+    - name: Inspect the parent directory for a new installation
+      ansible.builtin.stat:
+        path: "{{ install_root | dirname }}"
+        follow: true
+      register: parent
+      when: not destination.stat.exists
+
+    - name: Require one compatible host with a writable installation directory
+      vars:
+        directory: "{{ destination.stat if destination.stat.exists else parent.stat }}"
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - platform.stdout == 'Linux ' ~ linux_architectures[target_arch]
+          - directory.isdir | default(false)
+          - directory.writeable | default(false)
+          - directory.executable | default(false)
+          - source.stat.isreg | default(false)
+          - source.stat.checksum == expected_sha256
+
+    - name: End preflight before installation
+      ansible.builtin.meta: end_play
+      when: ansible_check_mode
+
+    - name: Create the release directory
+      ansible.builtin.file:
+        path: "{{ release }}"
+        state: directory
+        mode: '0755'
+
+    - name: Install the binary under its SHA-256 digest
+      ansible.builtin.copy:
+        src: "{{ binary }}"
+        dest: "{{ release }}/secret-loader"
+        force: false
+        mode: '0755'
+
+    - name: Verify the installed file
+      ansible.builtin.stat:
+        path: "{{ release }}/secret-loader"
+        checksum_algorithm: sha256
+      register: installed
+      failed_when: installed.stat.checksum != expected_sha256
+
+    - name: Check the launcher without fetching any secrets
+      ansible.builtin.command:
+        argv:
+          - "{{ release }}/secret-loader"
+          - --help
+      changed_when: false
+      register: smoke
+      failed_when: >-
+        smoke.rc != 0 or 'Usage: secret-loader' not in smoke.stderr
+
+    - name: Activate the verified release
+      ansible.builtin.file:
+        path: "{{ install_root }}/current"
+        src: "{{ release }}"
+        state: link
+        follow: false

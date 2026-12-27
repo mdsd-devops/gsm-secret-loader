@@ -1,0 +1,114 @@
+name: Deploy staging VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: Published GitHub Release tag, such as v0.1.0
+        type: string
+        required: true
+      install:
+        description: Install the verified binary (unchecked runs preflight only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && vars.VM_RUNNER != '' && vars.VM_RUNNER != 'self-hosted'
+    environment: vm-stg
+    concurrency: vm-stg
+    runs-on: ${{ vars.VM_RUNNER }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VM_HOST: ${{ vars.VM_HOST }}
+      VM_KNOWN_HOSTS: ${{ vars.VM_KNOWN_HOSTS }}
+      VM_SSH_USER: ${{ vars.VM_SSH_USER }}
+      VM_INSTALL_ROOT: ${{ vars.VM_INSTALL_ROOT || '/opt/secret-loader' }}
+      VM_ASSET: ${{ vars.VM_ASSET || 'secret-loader-linux-amd64' }}
+      GCP_IDENTITY_PROVIDER: ${{ vars.GCP_IDENTITY_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      VM_SSH_KEY_VERSION: ${{ vars.VM_SSH_KEY_VERSION }}
+    steps:
+      - name: Validate the staging environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in VM_HOST VM_KNOWN_HOSTS VM_SSH_USER GCP_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT VM_SSH_KEY_VERSION; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing vm-stg variable $name"
+              exit 1
+            fi
+          done
+          if [[ ! "$VM_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
+            echo "::error::Set VM_HOST to one DNS name or IPv4 address."
+            exit 1
+          fi
+          if [[ ! "$VM_SSH_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_.-]*$ ]]; then
+            echo "::error::Set VM_SSH_USER to the target's SSH account name."
+            exit 1
+          fi
+          if [[ ! "$VM_SSH_KEY_VERSION" =~ ^projects/[a-z0-9.-]+/secrets/[a-zA-Z0-9_-]+/versions/[1-9][0-9]*$ ]]; then
+            echo "::error::Set VM_SSH_KEY_VERSION to a numeric Secret Manager version resource."
+            exit 1
+          fi
+          for cmd in ansible-playbook curl python3 sha256sum ssh ssh-agent ssh-keygen; do
+            if ! command -v "$cmd" >/dev/null; then
+              echo "::error::Install $cmd on the deployment runner."
+              exit 1
+            fi
+          done
+          printf '%s\n' "$VM_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          ssh-keygen -F "$VM_HOST" -f "$RUNNER_TEMP/known_hosts" >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download and verify the published binary
+        id: release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_version }}
+          RELEASE_REPOSITORY: ${{ vars.SECRET_LOADER_RELEASE_REPOSITORY || 'mdsd-devops/secret-loader-public' }}
+        run: bash deploy/download-release.sh "$RELEASE_REPOSITORY" "$RELEASE_TAG" "$VM_ASSET"
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ env.GCP_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262 # v3.0.0
+        id: identity
+        with:
+          secrets: |-
+            key:${{ env.VM_SSH_KEY_VERSION }}
+      - name: Preflight or install on the staging VM
+        shell: bash
+        env:
+          INSTALL: ${{ inputs.install }}
+          BINARY: ${{ steps.release.outputs.path }}
+          EXPECTED_SHA256: ${{ steps.release.outputs.sha256 }}
+          ANSIBLE_PRIVATE_KEY: ${{ steps.identity.outputs.key }}
+          ANSIBLE_SSH_AGENT: auto
+          ANSIBLE_HOST_KEY_CHECKING: 'True'
+        run: |
+          set -euo pipefail
+          : "${ANSIBLE_PRIVATE_KEY:?missing deployment identity}"
+          export ANSIBLE_SSH_ARGS="-F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\"$RUNNER_TEMP/known_hosts\" -o GlobalKnownHostsFile=/dev/null"
+          options=$(python3 -c '
+          import json
+          import os
+
+          print(json.dumps({
+              "binary": os.environ["BINARY"],
+              "install_root": os.environ["VM_INSTALL_ROOT"],
+              "expected_sha256": os.environ["EXPECTED_SHA256"],
+              "target_arch": os.environ["VM_ASSET"].rsplit("-", 1)[1],
+          }))
+          ')
+          flags=(--check)
+          if [[ "$INSTALL" == true ]]; then flags=(); fi
+          ansible-playbook -i "$VM_HOST," -u "$VM_SSH_USER" deploy/install.yml \
+            --extra-vars "$options" "${flags[@]}"
