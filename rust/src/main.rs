@@ -6,9 +6,11 @@ use rustix::fs::{Access, access};
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
+use std::future::Future;
 use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::time::Duration;
 
 fn executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
@@ -40,6 +42,26 @@ fn resolve(command: &OsStr) -> Result<PathBuf, u8> {
     Err(127)
 }
 
+fn run_with_timeout<T>(
+    timeout: Duration,
+    operation: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "cannot initialize runtime")?;
+    let result = runtime.block_on(async {
+        tokio::time::timeout(timeout, operation)
+            .await
+            .map_err(|_| "secret loading timed out")?
+    });
+    if result.is_err() {
+        // A timed out DNS lookup may still be blocking on the resolver.
+        runtime.shutdown_background();
+    }
+    result
+}
+
 fn main() -> ExitCode {
     let cfg = match cli::parse(env::args_os().skip(1).collect()) {
         Ok(Some(cfg)) => cfg,
@@ -60,23 +82,7 @@ fn main() -> ExitCode {
             return ExitCode::from(code);
         }
     };
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(_) => {
-            eprintln!("secret-loader: cannot initialize runtime");
-            return ExitCode::FAILURE;
-        }
-    };
-    let result = runtime.block_on(async {
-        tokio::time::timeout(cfg.timeout, secrets::load(&cfg))
-            .await
-            .map_err(|_| "secret loading timed out")?
-    });
-    drop(runtime);
-    let values = match result {
+    let values = match run_with_timeout(cfg.timeout, secrets::load(&cfg)) {
         Ok(values) => values,
         Err(error) => {
             eprintln!("secret-loader: {error}");
@@ -90,4 +96,34 @@ fn main() -> ExitCode {
         .exec();
     eprintln!("secret-loader: cannot execute application: {error}");
     ExitCode::from(126)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn returns_timeout_while_a_blocking_task_is_still_running() {
+        let (unblock, blocked) = mpsc::channel();
+        let (report, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let error = run_with_timeout(Duration::from_millis(20), async {
+                let (start, started) = mpsc::sync_channel(0);
+                let task = tokio::task::spawn_blocking(move || {
+                    start.send(()).unwrap();
+                    let _ = blocked.recv();
+                });
+                started.recv_timeout(Duration::from_secs(2)).unwrap();
+                task.await.map_err(|error| error.to_string())
+            })
+            .unwrap_err();
+            report.send(error).unwrap();
+        });
+
+        let error = result.recv_timeout(Duration::from_secs(5));
+        let _ = unblock.send(());
+        worker.join().unwrap();
+        assert_eq!(error.unwrap(), "secret loading timed out");
+    }
 }

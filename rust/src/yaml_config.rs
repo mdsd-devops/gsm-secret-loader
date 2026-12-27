@@ -1,10 +1,10 @@
 use crate::cli::{Mapping, parse_timeout};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
 use std::str::Chars;
-use std::time::Duration;
 use yaml_rust2::Yaml;
 use yaml_rust2::parser::{Event, Parser, Tag};
 use yaml_rust2::scanner::TScalarStyle;
@@ -14,20 +14,47 @@ const YAML_TAG_PREFIX: &str = "tag:yaml.org,2002:";
 
 pub struct FileConfig {
     pub mappings: Vec<(usize, Mapping)>,
-    pub timeout: Option<Duration>,
+    pub timeout: Option<i64>,
 }
 
 pub fn read(path: &OsStr) -> Result<FileConfig, String> {
     let file = File::open(path).map_err(|_| "cannot read config file")?;
+    read_config(file)
+}
+
+fn read_config(reader: impl Read) -> Result<FileConfig, String> {
     let mut data = Vec::new();
-    file.take(MAX_CONFIG_SIZE + 1)
+    reader
+        .take(MAX_CONFIG_SIZE + 1)
         .read_to_end(&mut data)
         .map_err(|_| "cannot read config file")?;
     if data.len() as u64 > MAX_CONFIG_SIZE {
         return Err("config file is larger than 1 MiB".into());
     }
-    let text = std::str::from_utf8(&data).map_err(|_| "config file must be UTF-8")?;
+    let text = decode_config(&data)?;
     parse(text.trim_start_matches('\u{feff}'))
+}
+
+fn decode_config(data: &[u8]) -> Result<Cow<'_, str>, &'static str> {
+    let (bytes, decode_unit): (&[u8], fn([u8; 2]) -> u16) =
+        if let Some(bytes) = data.strip_prefix(&[0xff, 0xfe]) {
+            (bytes, u16::from_le_bytes)
+        } else if let Some(bytes) = data.strip_prefix(&[0xfe, 0xff]) {
+            (bytes, u16::from_be_bytes)
+        } else {
+            return std::str::from_utf8(data)
+                .map(Cow::Borrowed)
+                .map_err(|_| "config file must be UTF-8 or BOM-marked UTF-16");
+        };
+
+    let (units, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err("invalid UTF-16 config file");
+    }
+    char::decode_utf16(units.iter().copied().map(decode_unit))
+        .collect::<Result<String, _>>()
+        .map(Cow::Owned)
+        .map_err(|_| "invalid UTF-16 config file")
 }
 
 fn parse(text: &str) -> Result<FileConfig, String> {
@@ -162,7 +189,7 @@ fn is_null(event: &Event) -> bool {
         return false;
     };
     tag.as_ref().is_some_and(|tag| has_tag(tag, "null"))
-        || (tag.is_none() && (value.is_empty() || matches!(Yaml::from_str(value), Yaml::Null)))
+        || (tag.is_none() && matches!(value.as_str(), "" | "~" | "null" | "Null" | "NULL"))
 }
 
 fn diagnostic(line: usize, message: &str) -> String {
@@ -176,9 +203,54 @@ mod tests {
     #[test]
     fn reads_mappings_in_order() {
         let cfg = parse("timeout: 45s\nsecrets:\n  B: 'projects/p/secrets/b/versions/2'\n  A: projects/p/secrets/a/versions/latest\n").unwrap();
-        assert_eq!(cfg.timeout, Some(Duration::from_secs(45)));
+        assert_eq!(cfg.timeout, Some(45_000_000_000));
         assert_eq!(cfg.mappings[0].1.name, "B");
         assert_eq!(cfg.mappings[1].1.name, "A");
+    }
+
+    #[test]
+    fn accepts_utf16_yaml_with_either_byte_order() {
+        let yaml = "timeout: .5s\n# café 🎉\nsecrets:\n  A: projects/p/secrets/a/versions/1\n";
+        for (bom, encode_unit) in [
+            ([0xff, 0xfe], u16::to_le_bytes as fn(u16) -> [u8; 2]),
+            ([0xfe, 0xff], u16::to_be_bytes as fn(u16) -> [u8; 2]),
+        ] {
+            let bytes: Vec<_> = bom
+                .into_iter()
+                .chain(yaml.encode_utf16().flat_map(encode_unit))
+                .collect();
+            let cfg = read_config(bytes.as_slice()).unwrap();
+            assert_eq!(cfg.timeout, Some(500_000_000));
+            assert_eq!(cfg.mappings[0].1.name, "A");
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_or_oversized_utf16_yaml() {
+        for bytes in [&[0xff, 0xfe, 0x41][..], &[0xfe, 0xff, 0xd8, 0x00]] {
+            assert_eq!(
+                read_config(bytes).err().unwrap(),
+                "invalid UTF-16 config file"
+            );
+        }
+        let too_large = [0xff, 0xfe]
+            .as_slice()
+            .chain(std::io::repeat(0).take(MAX_CONFIG_SIZE));
+        assert_eq!(
+            read_config(too_large).err().unwrap(),
+            "config file is larger than 1 MiB"
+        );
+    }
+
+    #[test]
+    fn treats_only_plain_yaml_null_spellings_as_omitted() {
+        for spelling in ["", "~", "null", "Null", "NULL"] {
+            let cfg = parse(&format!("timeout: {spelling}\nsecrets: {{}}\n")).unwrap();
+            assert_eq!(cfg.timeout, None);
+        }
+        for spelling in ["'null'", "\"Null\"", "!!str NULL"] {
+            assert!(parse(&format!("timeout: {spelling}\nsecrets: {{}}\n")).is_err());
+        }
     }
 
     #[test]

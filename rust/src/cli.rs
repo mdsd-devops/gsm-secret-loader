@@ -104,7 +104,9 @@ pub fn parse(args: Vec<OsString>) -> Result<Option<Config>, String> {
         }
         timeout = timeout.or(file.timeout);
     }
-    let timeout = timeout.unwrap_or(DEFAULT_TIMEOUT);
+    let timeout = timeout.map_or(DEFAULT_TIMEOUT, |value| {
+        Duration::from_nanos(value.max(0) as u64)
+    });
     if mappings.is_empty() || timeout.is_zero() {
         return Err(
             "at least one secret (--secret or --config) and a positive timeout are required".into(),
@@ -118,18 +120,85 @@ pub fn parse(args: Vec<OsString>) -> Result<Option<Config>, String> {
     }))
 }
 
-pub fn parse_timeout(input: &str) -> Result<Duration, &'static str> {
-    let input = input.strip_prefix('+').unwrap_or(input);
-    // Go accepts a unitless zero so an explicit flag can override the file.
+pub fn parse_timeout(input: &str) -> Result<i64, &'static str> {
+    let negative = input.starts_with('-');
+    let input = input.strip_prefix(['+', '-']).unwrap_or(input);
     if input == "0" {
-        return Ok(Duration::ZERO);
+        return Ok(0);
     }
-    let normalized = input.replace(['µ', 'μ'], "u");
-    let duration = humantime::parse_duration(&normalized).map_err(|_| "invalid timeout")?;
-    if duration.as_nanos() > i64::MAX as u128 {
-        return Err("invalid timeout");
+
+    let nanos = match go_duration_nanos(input) {
+        Some(nanos) if negative => -i128::from(nanos),
+        Some(nanos) => i128::from(nanos),
+        // Keep the human-readable units accepted by earlier Rust releases.
+        None if !negative => humantime::parse_duration(&input.replace(['µ', 'μ'], "u"))
+            .map_err(|_| "invalid timeout")?
+            .as_nanos() as i128,
+        None => return Err("invalid timeout"),
+    };
+    i64::try_from(nanos).map_err(|_| "invalid timeout")
+}
+
+fn go_duration_nanos(mut input: &str) -> Option<u64> {
+    if input.is_empty() {
+        return None;
     }
-    Ok(duration)
+
+    let mut total = 0u64;
+    while !input.is_empty() {
+        let (whole, rest) = leading_digits(input);
+        let (fraction, rest) = rest.strip_prefix('.').map_or(("", rest), leading_digits);
+        if whole.is_empty() && fraction.is_empty() {
+            return None;
+        }
+
+        let unit_end = rest
+            .find(|ch: char| ch == '.' || ch.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let (unit, remaining) = rest.split_at(unit_end);
+        let unit_nanos = match unit {
+            "ns" => 1,
+            "us" | "µs" | "μs" => 1_000,
+            "ms" => 1_000_000,
+            "s" => 1_000_000_000,
+            "m" => 60_000_000_000,
+            "h" => 3_600_000_000_000,
+            _ => return None,
+        };
+        let whole_nanos = if whole.is_empty() {
+            0
+        } else {
+            whole.parse::<u64>().ok()?.checked_mul(unit_nanos)?
+        };
+        total = total
+            .checked_add(whole_nanos)?
+            .checked_add(fractional_nanos(fraction, unit_nanos))?;
+        input = remaining;
+    }
+    Some(total)
+}
+
+fn leading_digits(input: &str) -> (&str, &str) {
+    input.split_at(input.bytes().take_while(u8::is_ascii_digit).count())
+}
+
+fn fractional_nanos(digits: &str, unit_nanos: u64) -> u64 {
+    // Match Go's fractional conversion, including its prefix limit and
+    // truncation to whole nanoseconds.
+    let mut value = 0u64;
+    let mut scale = 1.0;
+    for digit in digits.bytes() {
+        if value > i64::MAX as u64 / 10 {
+            break;
+        }
+        let next = 10 * value + u64::from(digit - b'0');
+        if next > (1 << 63) {
+            break;
+        }
+        value = next;
+        scale *= 10.0;
+    }
+    (value as f64 * (unit_nanos as f64 / scale)) as u64
 }
 
 fn valid_name(name: &str) -> bool {
@@ -173,7 +242,7 @@ mod tests {
     fn parses_flags_and_preserves_application_arguments() {
         let config = parse(args(&[
             "--timeout",
-            "1m0.5s",
+            "1m.5s",
             "--secret=TEST=projects/p/secrets/a/versions/latest",
             "--service-account-file",
             "/run/credential",
@@ -189,6 +258,19 @@ mod tests {
         assert_eq!(config.command, ["app", "--", "--timeout", "unused"]);
         assert_eq!(config.key_file, Some("/run/credential".into()));
         assert_eq!(config.mappings[0].name, "TEST");
+    }
+
+    #[test]
+    fn accepts_go_durations_and_existing_rust_units() {
+        assert_eq!(parse_timeout(".5s"), Ok(500_000_000));
+        assert_eq!(parse_timeout("+1.m2µs3μs"), Ok(60_000_005_000));
+        assert_eq!(parse_timeout("1s.5ns"), Ok(1_000_000_000));
+        assert_eq!(parse_timeout("-.5s"), Ok(-500_000_000));
+        assert_eq!(parse_timeout("-0"), Ok(0));
+        assert_eq!(parse_timeout("2 seconds"), Ok(2_000_000_000));
+        assert_eq!(parse_timeout("9223372036854775807ns"), Ok(i64::MAX));
+        assert!(parse_timeout("9223372036854775808ns").is_err());
+        assert!(parse_timeout(".s").is_err());
     }
 
     #[test]
