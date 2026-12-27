@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: Published GitHub Release tag, such as v0.1.0
+        description: Published GitHub Release tag, such as v0.1.1
         type: string
         required: true
       release_sha256:

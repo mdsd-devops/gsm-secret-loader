@@ -125,7 +125,7 @@ if required by the network.
 
 Open **Actions → Deploy staging VM → Run workflow** on the default branch. Leave
 **Install** unchecked for the first run and enter a published tag such as
-`v0.1.0`. The successful preflight summary lists the verified tag, asset,
+`v0.1.1`. The successful preflight summary lists the verified tag, asset,
 and SHA-256 digest. To activate those same bytes, dispatch again with the
 same tag and asset, copy the summary digest into `release_sha256`, and
 check **Install**. The workflow verifies that digest before fetching SSH
