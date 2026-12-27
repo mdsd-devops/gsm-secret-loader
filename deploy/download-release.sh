@@ -21,9 +21,9 @@ destination="$(mktemp -d "${RUNNER_TEMP:?missing runner temporary directory}/sec
 base="https://github.com/$repository/releases/download/$tag"
 cd "$destination"
 
-curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+curl --disable --fail --silent --show-error --location --retry 3 --max-time 120 \
   --proto '=https' --proto-redir '=https' --output "$asset" "$base/$asset"
-curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+curl --disable --fail --silent --show-error --location --retry 3 --max-time 30 \
   --proto '=https' --proto-redir '=https' --output SHA256SUMS "$base/SHA256SUMS"
 
 checksum="$(awk -v asset="$asset" '$2 == asset { print; count++ } END { if (count != 1) exit 1 }' SHA256SUMS)"

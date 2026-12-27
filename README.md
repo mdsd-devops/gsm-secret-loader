@@ -64,18 +64,25 @@ your runner labels. On GitHub.com, use `ubuntu-24.04` if a hosted runner can
 reach the destinations needed by your job.
 [Example download workflow](examples/download-secret-loader.yml)
 
-The runner needs outbound HTTPS to GitHub.com and its release asset hosts.
-Public release downloads require no GitHub token or App key. The workflow
-checks the binary against the checksum published in `SHA256SUMS` before
-making it executable. Later steps in the same job can use
+Allow outbound HTTPS from the runner to `github.com` and
+`release-assets.githubusercontent.com`. For a proxied runner, set
+`HTTPS_PROXY` in the runner service environment and configure its CA trust
+store for any TLS inspection.
+
+Public release downloads require no GitHub token, App key, or GitHub Connect
+for this download step. The workflow checks the binary against the release's
+`SHA256SUMS`. To pin an independent digest, set `RELEASE_SHA256` to the
+digest recorded when you approved the release. Later steps in the same job can use
 `${{ steps.download.outputs.path }}` for the verified file path and
 `${{ steps.download.outputs.sha256 }}` for its release checksum.
 
 To deploy over SSH, copy the optional Ansible installer into your project.
 It accepts either release binary on Linux x86-64 and ARM64. Configure the
 service to launch `/opt/secret-loader/current/secret-loader` when using
-the installer with its default path. The example VM workflow takes the
-published release tag and downloads the verified binary directly.
+the installer with its default path. The full example VM workflow targets
+GitHub.com with Google Workload Identity Federation for its SSH key.
+On GHES, use the download step with your project's deployment and credential
+flow.
 [VM deployment guide](deploy/README.md) · [VM workflow](examples/deploy-vm.yml)
 
 ## Build from source

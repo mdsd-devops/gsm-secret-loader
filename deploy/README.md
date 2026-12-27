@@ -66,16 +66,18 @@ CGO_ENABLED=0 go -C go build -trimpath -o ../bin/secret-loader .
 bash deploy/test-install.sh
 ```
 
-## Deploy a published version from GitHub Actions
+## Deploy a published version from GitHub.com Actions
 
 Copy the workflow into your project's `.github/workflows/` and copy
 `deploy/download-release.sh`, `deploy/install.yml`, and
-`deploy/requirements.txt` into its `deploy/` directory.
+`deploy/requirements.txt` into its `deploy/` directory. Take all four files
+from the same Git revision.
 
 The [Deploy staging VM workflow](../examples/deploy-vm.yml)
 downloads a binary and `SHA256SUMS` from a pinned GitHub Release, then
 checks the digest before authenticating to the VM. The dedicated Linux
-runner needs outbound HTTPS to GitHub.com and its release asset hosts,
+runner needs outbound HTTPS to `github.com` and
+`release-assets.githubusercontent.com`,
 plus DNS and SSH access to the VM. It can run on a VM, bare metal, or a
 container platform. Set `VM_RUNNER` to its dedicated runner label as a
 repository variable. The job skips dispatch until the label is configured.
@@ -115,6 +117,9 @@ Restrict provider admission to your repository, default branch, and
 `vm-stg` environment. Grant the admitted workflow
 `roles/iam.workloadIdentityUser` on the deployment service account. Grant
 that account `roles/secretmanager.secretAccessor` on the SSH key secret.
+Allow the runner to reach `sts.googleapis.com`, `iamcredentials.googleapis.com`
+and `secretmanager.googleapis.com` over HTTPS. Use the runner's proxy environment
+if required by the network.
 [Google Cloud setup for GitHub Actions](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
 
 Open **Actions → Deploy staging VM → Run workflow** on the default branch. Leave
@@ -124,5 +129,6 @@ Open **Actions → Deploy staging VM → Run workflow** on the default branch. L
 tag to roll back.
 
 For deployments that pin a digest separately from the GitHub Release, pass
-that trusted SHA-256 value as the optional **release_sha256** input. The
-workflow requires it to match the manifest before attempting SSH.
+the SHA-256 value from your trusted release approval record as the optional
+`release_sha256` input. The workflow compares it with the downloaded manifest
+before attempting SSH.
