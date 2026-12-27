@@ -1,0 +1,35 @@
+name: Download GSM Secret Loader
+description: Download and verify a GSM Secret Loader binary from a pinned public release.
+
+inputs:
+  version:
+    description: Published binary release tag, such as v0.1.1.
+    required: true
+  asset:
+    description: Linux release asset for the target VM.
+    default: secret-loader-linux-amd64
+  sha256:
+    description: Optional SHA-256 digest from a trusted release approval record.
+    required: false
+
+outputs:
+  path:
+    description: Absolute path to the verified executable on the runner.
+    value: ${{ steps.download.outputs.path }}
+  sha256:
+    description: SHA-256 digest of the verified executable.
+    value: ${{ steps.download.outputs.sha256 }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download and verify the selected binary
+      id: download
+      shell: bash
+      env:
+        RELEASE_VERSION: ${{ inputs.version }}
+        RELEASE_ASSET: ${{ inputs.asset }}
+        RELEASE_SHA256: ${{ inputs.sha256 }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/deploy/download-release.sh" \
+          mdsd-devops/gsm-secret-loader "$RELEASE_VERSION" "$RELEASE_ASSET" "$RELEASE_SHA256"
