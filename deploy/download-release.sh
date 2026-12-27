@@ -28,6 +28,10 @@ curl --disable --fail --silent --show-error --location --retry 3 --max-time 30 \
 
 checksum="$(awk -v asset="$asset" '$2 == asset { print; count++ } END { if (count != 1) exit 1 }' SHA256SUMS)"
 digest=${checksum%% *}
+if [[ ! "$digest" =~ ^[a-f0-9]{64}$ ]]; then
+  echo "The release manifest must provide a 64-character lowercase SHA-256 digest." >&2
+  exit 1
+fi
 if [[ -n "$expected_sha256" && "$digest" != "$expected_sha256" ]]; then
   echo "The release checksum does not match the pinned SHA-256 digest." >&2
   exit 1
@@ -36,5 +40,7 @@ printf '%s\n' "$checksum" | sha256sum -c -
 install -m 0755 "$asset" secret-loader
 {
   printf 'path=%s/secret-loader\n' "$destination"
+  printf 'tag=%s\n' "$tag"
+  printf 'asset=%s\n' "$asset"
   printf 'sha256=%s\n' "$digest"
 } >> "${GITHUB_OUTPUT:?missing step output file}"

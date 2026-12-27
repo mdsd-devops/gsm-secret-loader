@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       release_sha256:
-        description: Optional trusted SHA-256 digest for the selected asset
+        description: Verified SHA-256 from preflight (required for installation)
         type: string
       install:
         description: Install the verified binary (unchecked runs preflight only)
@@ -43,8 +43,15 @@ jobs:
     steps:
       - name: Validate the staging environment
         shell: bash
+        env:
+          INSTALL: ${{ inputs.install }}
+          RELEASE_SHA256: ${{ inputs.release_sha256 }}
         run: |
           set -euo pipefail
+          if [[ "$INSTALL" == true && ! "$RELEASE_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Installation requires the verified release_sha256 from preflight."
+            exit 1
+          fi
           for name in VM_HOST VM_KNOWN_HOSTS VM_SSH_USER GCP_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT VM_SSH_KEY_VERSION; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Missing vm-stg variable $name"
@@ -119,3 +126,13 @@ jobs:
           if [[ "$INSTALL" == true ]]; then flags=(); fi
           ansible-playbook -i "$VM_HOST," -u "$VM_SSH_USER" deploy/install.yml \
             --extra-vars "$options" "${flags[@]}"
+      - name: Record the verified release from preflight
+        if: ${{ !inputs.install }}
+        shell: bash
+        env:
+          VERIFIED_TAG: ${{ steps.release.outputs.tag }}
+          VERIFIED_ASSET: ${{ steps.release.outputs.asset }}
+          VERIFIED_SHA256: ${{ steps.release.outputs.sha256 }}
+        run: |
+          printf '### Verified VM release\n\n- Tag: %s\n- Asset: %s\n- SHA-256: %s\n' \
+            "$VERIFIED_TAG" "$VERIFIED_ASSET" "$VERIFIED_SHA256" >> "$GITHUB_STEP_SUMMARY"

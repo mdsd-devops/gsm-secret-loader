@@ -58,6 +58,21 @@
           - source.stat.isreg | default(false)
           - source.stat.checksum == expected_sha256
 
+    - name: Inspect the current release link without following it
+      ansible.builtin.stat:
+        path: "{{ install_root }}/current"
+        follow: false
+        get_attributes: false
+        get_checksum: false
+        get_mime: false
+      register: current_release
+
+    - name: Require a missing path or symlink for the current release
+      ansible.builtin.assert:
+        that:
+          - not current_release.stat.exists or (current_release.stat.islnk | default(false))
+        fail_msg: The current release path must be missing or a symbolic link.
+
     - name: End preflight before installation
       ansible.builtin.meta: end_play
       when: ansible_check_mode

@@ -34,7 +34,8 @@ if you run the installer from a project repository.
    }
    ```
 
-5. Run preflight using your hostname and SSH user.
+5. Run preflight using your hostname and SSH user. The `current` path
+   must be absent or a symlink.
 
    ```sh
    ansible-playbook -i 'vm.example.com,' -u deploy \
@@ -124,11 +125,9 @@ if required by the network.
 
 Open **Actions → Deploy staging VM → Run workflow** on the default branch. Leave
 **Install** unchecked for the first run and enter a published tag such as
-`v0.1.0`. Check the preflight result and run again with the same tag and
-**Install** checked to activate the verified binary. Redeploy an earlier
-tag to roll back.
-
-For deployments that pin a digest separately from the GitHub Release, pass
-the SHA-256 value from your trusted release approval record as the optional
-`release_sha256` input. The workflow compares it with the downloaded manifest
-before attempting SSH.
+`v0.1.0`. The successful preflight summary lists the verified tag, asset,
+and SHA-256 digest. To activate those same bytes, dispatch again with the
+same tag and asset, copy the summary digest into `release_sha256`, and
+check **Install**. The workflow verifies that digest before fetching SSH
+credentials. Repeat the process with an earlier tag to roll back. You can
+also supply an independently verified digest during preflight.
