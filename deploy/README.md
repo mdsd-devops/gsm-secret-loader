@@ -88,11 +88,10 @@ Provision Bash 4.4 or later, Python 3.13 or later, OpenSSH, `sha256sum` and
 curl, plus the Ansible version pinned in `deploy/requirements.txt`, on that runner.
 Put the preinstalled `ansible-playbook` and `python3` on the runner's PATH.
 
-Set up a GitHub environment named `vm-stg` with a deployment branch rule for
-`main`. When migrating a staging setup, copy its branch protection and
-variables to the new environment before dispatching. Update the workflow
-path in any runner group allowlist and the workflow and environment in
-any Google Workload Identity Federation condition.
+Set up a GitHub environment named `vm-stg` with a deployment branch rule
+for your repository's default branch. The example connects directly over
+SSH on port 22. For a host that uses a jump server or custom port, use the
+playbook with your project's SSH configuration.
 
 | GitHub environment variable | Value |
 | --- | --- |
@@ -110,8 +109,20 @@ GitHub OIDC to fetch the deployment key on the runner, then connects using
 SSH with host-key checking. The VM's application identity is configured
 separately.
 
-Open **Actions → Deploy staging VM → Run workflow** on `main`. Leave
+For GitHub.com, configure a Google Workload Identity provider for the
+GitHub Actions issuer `https://token.actions.githubusercontent.com`.
+Restrict provider admission to your repository, default branch, and
+`vm-stg` environment. Grant the admitted workflow
+`roles/iam.workloadIdentityUser` on the deployment service account. Grant
+that account `roles/secretmanager.secretAccessor` on the SSH key secret.
+[Google Cloud setup for GitHub Actions](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
+
+Open **Actions → Deploy staging VM → Run workflow** on the default branch. Leave
 **Install** unchecked for the first run and enter a published tag such as
 `v0.1.0`. Check the preflight result and run again with the same tag and
 **Install** checked to activate the verified binary. Redeploy an earlier
 tag to roll back.
+
+For deployments that pin a digest separately from the GitHub Release, pass
+that trusted SHA-256 value as the optional **release_sha256** input. The
+workflow requires it to match the manifest before attempting SSH.

@@ -1,4 +1,4 @@
-module github.com/mdsd-devops/secret-loader-public/go
+module github.com/mdsd-devops/gsm-secret-loader/go
 
 go 1.27.5
 

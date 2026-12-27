@@ -1,4 +1,4 @@
-# secret-loader
+# gsm-secret-loader
 
 Start an existing application with environment variables fetched from Google
 Cloud Secret Manager. The application must already read those variables.
@@ -44,7 +44,7 @@ Both binaries use TLS to reach `secretmanager.googleapis.com`.
 Download the chosen binary and `SHA256SUMS` from the same release. Set
 `binary` to the downloaded filename. The example uses Go on x86-64.
 Both binaries install as `/usr/local/bin/secret-loader`.
-[GitHub releases](https://github.com/mdsd-devops/secret-loader-public/releases)
+[GitHub releases](https://github.com/mdsd-devops/gsm-secret-loader/releases)
 
 ```bash
 set -euo pipefail
